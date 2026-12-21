@@ -56,6 +56,7 @@ def log_prediction(order_id: str, features: dict, result: dict):
         "probability": result["probability"],
         "is_bad_review": result["is_bad_review"],
         "model_version": result["model_version"],
+        "threshold": result["threshold"],
     }
 
     os.makedirs(os.path.dirname(EVENTS_PATH), exist_ok=True)

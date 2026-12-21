@@ -248,6 +248,19 @@ def train():
 
         mlflow.log_metric("roc_auc", roc_auc)
         mlflow.log_metric("pr_auc", pr_auc)
+
+        mlflow.log_metric(
+            "val_pr_auc",
+            average_precision_score(y_val, y_val_proba)
+        )
+
+        mlflow.log_metric(
+            "val_roc_auc",
+            roc_auc_score(y_val, y_val_proba)
+        )
+
+        mlflow.log_metric("latency_p95_ms", p95_ms)
+
         mlflow.log_metric("savings_dollars", baseline_cost - min_test_cost)
         mlflow.log_metric("latency_p50_ms", p50_ms)
 
@@ -267,8 +280,8 @@ def train():
         
         client = MlflowClient()
         client.set_registered_model_alias(
-            name="olist_model", 
-            alias="champion", 
+            name="olist_model",
+            alias="challenger",
             version=model_info.registered_model_version
         )
         
@@ -278,7 +291,7 @@ def train():
         mlflow.log_artifact(os.path.join(args.model_dir, 'labels.parquet'))
 
     print(f"Training completed. Threshold: {best_thresh:.2f}, Savings: ${baseline_cost - min_test_cost:,.0f}")
-    print(f"Model saved to MLflow as 'olist_model' version {model_info.registered_model_version} with alias 'champion'")
+    print(f"Model saved to MLflow as 'olist_model' version {model_info.registered_model_version} with alias 'challenger'")
 
 if __name__ == "__main__":
     train()

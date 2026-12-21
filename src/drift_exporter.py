@@ -127,13 +127,29 @@ def load_events():
     events = pd.DataFrame(records)
     events = events.dropna(subset=["order_id"])
 
-    events = events.drop_duplicates(
-        subset=["order_id"], keep="last"
-    )
+    if events.empty:
+        return events
 
     if "timestamp" in events.columns:
         events = events.sort_values("timestamp")
 
+    # Monitor only the latest observed model version
+    if "model_version" in events.columns:
+        events["model_version"] = (
+            events["model_version"]
+            .fillna("unknown")
+            .astype(str)
+        )
+
+        latest_version = events.iloc[-1]["model_version"]
+
+        events = events[
+            events["model_version"] == latest_version
+        ]
+
+    events = events.drop_duplicates(
+        subset=["order_id"], keep="last"
+    )
     return events.tail(WINDOW_SIZE)
 
 

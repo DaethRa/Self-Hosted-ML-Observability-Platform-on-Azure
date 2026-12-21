@@ -11,7 +11,7 @@ import uvicorn
 from src.monitoring import extract_features_from_enriched, log_prediction
 
 from prometheus_fastapi_instrumentator import Instrumentator
-from prometheus_client import Histogram
+from prometheus_client import Histogram, Gauge
 
 from mlflow.tracking import MlflowClient
 from pathlib import Path
@@ -163,6 +163,17 @@ THRESHOLD_SOURCE = (
 app = FastAPI(title="Olist Review Predictor", version=metadata.get("git_sha", "unknown")[:7])
 
 instrumentator = Instrumentator().instrument(app).expose(app, endpoint="/metrics")
+
+MODEL_INFO = Gauge(
+    "ml_model_info",
+    "Currently served model information",
+    ["model_version", "model_source"]
+)
+
+MODEL_INFO.labels(
+    model_version=MODEL_VERSION,
+    model_source=MODEL_SOURCE
+).set(1)
 
 PREDICTION_PROBABILITY = Histogram(
     "model_prediction_probability",

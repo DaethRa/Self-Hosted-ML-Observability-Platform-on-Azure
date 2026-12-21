@@ -1,0 +1,7 @@
+FROM olist-api:ci
+
+USER root
+
+RUN pip install --no-cache-dir httpx2==2.18.1
+
+USER appuser

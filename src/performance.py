@@ -29,11 +29,11 @@ LABELED_COUNT = Gauge("ml_performance_labeled_count", "Number of labeled predict
 POSITIVE_COUNT = Gauge("ml_performance_positive_count", "Number of positive labels")
 
 
-def calculate_performance(events, labels, as_of_date, threshold=0.4335175879396985):
+def calculate_performance(events, labels, as_of_date):
     if events.empty:
         return None
 
-    required = {"order_id", "probability"}
+    required = {"order_id", "probability", "is_bad_review"}
     if not required.issubset(events.columns):
         raise ValueError("Prediction events missing required fields")
 
@@ -86,7 +86,7 @@ def calculate_performance(events, labels, as_of_date, threshold=0.43351758793969
 
     result["positive_count"] = int(y_true.sum())
 
-    y_pred = (probabilities >= threshold).astype(int)
+    y_pred = joined["is_bad_review"].astype(int)
 
     result["precision"] = float(
         precision_score(y_true, y_pred, zero_division=0)
