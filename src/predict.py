@@ -13,6 +13,10 @@ from src.monitoring import extract_features_from_enriched, log_prediction
 from prometheus_fastapi_instrumentator import Instrumentator
 from prometheus_client import Histogram
 
+from mlflow.tracking import MlflowClient
+from pathlib import Path
+import tempfile
+
 import sys
 from src import custom_transformers
 sys.modules['custom_transformers'] = custom_transformers
@@ -25,36 +29,136 @@ MODEL_DIR = os.getenv("MODEL_DIR", "models")
 
 mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
 
-def load_model():
-    try:
-        print(f"Attempting to load model '{MODEL_NAME}@{ALIAS}' from MLflow...")
-        model_uri = f"models:/{MODEL_NAME}@{ALIAS}"
-        loaded_model = mlflow.sklearn.load_model(model_uri)
-
-        os.makedirs("models", exist_ok=True)
-        joblib.dump(loaded_model, LOCAL_CACHE_PATH)
-        print("Model successfully loaded from MLflow and cached locally.")
-        return loaded_model
-        
-    except Exception as e:
-        print(f"Warning: Failed to load from MLflow ({e}). Falling back to local cache...")
-        if os.path.exists(LOCAL_CACHE_PATH):
-            cached_model = joblib.load(LOCAL_CACHE_PATH)
-            print("Model loaded from local cache.")
-            return cached_model
-        else:
-            print("CRITICAL: No model found in MLflow or local cache! API will start, but predictions will fail.")
-            return None
-
-pipeline = load_model()
+CACHE_BUNDLE_PATH = Path(
+    "/app/monitoring/model_cache/bundle.joblib"
+)
 
 try:
-    with open(os.path.join(MODEL_DIR, 'metadata.json'), 'r') as f:
+    with open(os.path.join(MODEL_DIR, "metadata.json")) as f:
         metadata = json.load(f)
 except FileNotFoundError:
     metadata = {}
-    
-OPTIMAL_THRESHOLD = metadata.get("optimal_threshold", 0.5)
+
+LEGACY_THRESHOLD = float(
+    metadata.get("optimal_threshold", 0.5)
+)
+
+
+def save_cache(bundle):
+    CACHE_BUNDLE_PATH.parent.mkdir(
+        parents=True, exist_ok=True
+    )
+
+    fd, temp_path = tempfile.mkstemp(
+        dir=CACHE_BUNDLE_PATH.parent
+    )
+    os.close(fd)
+
+    try:
+        joblib.dump(bundle, temp_path)
+        os.replace(temp_path, CACHE_BUNDLE_PATH)
+    finally:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+
+
+def load_model():
+    try:
+        client = MlflowClient()
+
+        version = client.get_model_version_by_alias(
+            MODEL_NAME, ALIAS
+        )
+
+        model_version = str(version.version)
+
+        threshold = version.tags.get("optimal_threshold")
+        threshold_source = "registry"
+
+        if threshold is None and version.run_id:
+            run = client.get_run(version.run_id)
+            threshold = run.data.params.get("optimal_threshold")
+
+        if threshold is None:
+            if model_version != "1":
+                raise ValueError("Model threshold is missing")
+
+            threshold = LEGACY_THRESHOLD
+            threshold_source = "legacy_metadata"
+
+        threshold = float(threshold)
+
+        if not 0 <= threshold <= 1:
+            raise ValueError("Invalid model threshold")
+
+        model_uri = f"models:/{MODEL_NAME}/{model_version}"
+
+        loaded_model = mlflow.sklearn.load_model(model_uri)
+
+        bundle = {
+            "pipeline": loaded_model,
+            "version": model_version,
+            "threshold": threshold,
+            "threshold_source": threshold_source,
+        }
+
+        # Cache failure must not prevent inference
+        try:
+            save_cache(bundle)
+            print("Model cache updated successfully")
+        except Exception as error:
+            print("Cache update failed:", type(error).__name__)
+
+        print(f"Model Version {model_version} loaded from MLflow")
+
+        return bundle, "mlflow"
+
+    except Exception as error:
+        print("MLflow loading failed:", type(error).__name__)
+
+        if CACHE_BUNDLE_PATH.exists():
+            try:
+                bundle = joblib.load(CACHE_BUNDLE_PATH)
+                print("Model loaded from persistent cache")
+                return bundle, "cache"
+            except Exception as cache_error:
+                print("Cache loading failed:", type(cache_error).__name__)
+
+        if os.path.exists(LOCAL_CACHE_PATH):
+            try:
+                return {
+                    "pipeline": joblib.load(LOCAL_CACHE_PATH),
+                    "version": "bundled-unknown",
+                    "threshold": LEGACY_THRESHOLD,
+                    "threshold_source": "legacy_metadata",
+                }, "bundled_cache"
+            except Exception as cache_error:
+                print("Bundled cache failed:", type(cache_error).__name__)
+
+        return None, "unavailable"
+
+
+model_bundle, MODEL_SOURCE = load_model()
+
+pipeline = (
+    model_bundle["pipeline"]
+    if model_bundle else None
+)
+
+MODEL_VERSION = (
+    model_bundle["version"]
+    if model_bundle else "unknown"
+)
+
+OPTIMAL_THRESHOLD = (
+    model_bundle["threshold"]
+    if model_bundle else LEGACY_THRESHOLD
+)
+
+THRESHOLD_SOURCE = (
+    model_bundle["threshold_source"]
+    if model_bundle else "unavailable"
+)
 
 app = FastAPI(title="Olist Review Predictor", version=metadata.get("git_sha", "unknown")[:7])
 
@@ -111,7 +215,7 @@ def predict(df: pd.DataFrame) -> tuple[dict, pd.DataFrame]:
         "probability": probability,
         "is_bad_review": is_bad,
         "threshold": OPTIMAL_THRESHOLD,
-        "model_version": metadata.get("git_sha", "unknown")[:7],
+        "model_version": MODEL_VERSION,
     }
 
     return result, enriched
@@ -158,9 +262,19 @@ def predict_endpoint(payload: OrderPayload):
 
 @app.get("/health")
 def health():
+    if pipeline is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Model is not loaded"
+        )
+
     return {
         "status": "ok",
-        "model_loaded": pipeline is not None
+        "model_loaded": True,
+        "model_version": MODEL_VERSION,
+        "model_source": MODEL_SOURCE,
+        "threshold": OPTIMAL_THRESHOLD,
+        "threshold_source": THRESHOLD_SOURCE,
     }
 
 if __name__ == "__main__":

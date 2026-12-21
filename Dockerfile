@@ -12,7 +12,7 @@ RUN mkdir -p /app/models /app/monitoring && \
 
 COPY src/ /app/src/
 
-COPY models /app/models
+COPY --chown=appuser:appuser models /app/models
 
 USER appuser
 
