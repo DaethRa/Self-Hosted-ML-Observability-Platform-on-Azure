@@ -84,6 +84,8 @@ resource "azurerm_linux_virtual_machine" "vm" {
   location            = azurerm_resource_group.mlops_rg.location
   size                = "Standard_B2s_v2"
   admin_username      = "azureuser"
+  vm_agent_platform_updates_enabled = true
+
   network_interface_ids = [azurerm_network_interface.nic.id]
 
   admin_ssh_key {
