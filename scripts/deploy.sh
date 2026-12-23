@@ -11,6 +11,12 @@ cd /home/azureuser
 
 BASE="docker-compose.yml"
 OVERRIDE="cd-images.yml"
+
+echo "Authenticating to ACR using Managed Identity..."
+
+sudo -n az login --identity --output none
+sudo -n az acr login --name "${ACR_SERVER%.azurecr.io}"
+
 BACKUP="$(mktemp)"
 
 had_override=0
@@ -37,13 +43,20 @@ compose() {
 }
 
 rollback() {
+    trap - ERR
+
     echo "Deployment failed. Rolling back..."
 
-    restore_config
-
-    compose up -d --no-deps --force-recreate api drift-exporter || true
+    if restore_config; then
+        compose up -d --no-deps --force-recreate api drift-exporter \
+            || echo "ERROR: Rollback failed"
+    else
+        echo "ERROR: Failed to restore configuration"
+    fi
 
     rm -f "$BACKUP"
+
+    exit 1
 }
 
 trap rollback ERR
@@ -87,8 +100,7 @@ echo "Checking Drift Exporter..."
 
 exporter_ok=0
 for i in {1..12}; do
-    if sudo -n docker compose -f "$BASE" -f "$OVERRIDE" exec -T \
-        drift-exporter python -c \
+    if compose exec -T drift-exporter python -c \
         'import urllib.request; urllib.request.urlopen("http://localhost:8001/metrics", timeout=5)' \
         >/dev/null 2>&1; then
         exporter_ok=1
@@ -102,8 +114,9 @@ if [[ "$exporter_ok" != "1" ]]; then
     false
 fi
 
+compose ps api drift-exporter
+
 trap - ERR
 rm -f "$BACKUP"
 
 echo "DEPLOY SUCCESS: ${IMAGE_TAG}"
-compose ps api drift-exporter

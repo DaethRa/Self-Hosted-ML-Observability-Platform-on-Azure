@@ -79,12 +79,16 @@ resource "azurerm_network_interface_security_group_association" "nic_nsg" {
 }
 
 resource "azurerm_linux_virtual_machine" "vm" {
-  name                = "mlops-vm-main"
-  resource_group_name = azurerm_resource_group.mlops_rg.name
-  location            = azurerm_resource_group.mlops_rg.location
-  size                = "Standard_B2s_v2"
-  admin_username      = "azureuser"
+  name                              = "mlops-vm-main"
+  resource_group_name               = azurerm_resource_group.mlops_rg.name
+  location                          = azurerm_resource_group.mlops_rg.location
+  size                              = "Standard_B2s_v2"
+  admin_username                    = "azureuser"
   vm_agent_platform_updates_enabled = true
+
+  identity {
+    type = "SystemAssigned"
+  }
 
   network_interface_ids = [azurerm_network_interface.nic.id]
 
@@ -143,12 +147,12 @@ output "acr_login_server" {
 }
 
 output "acr_username" {
-  value = azurerm_container_registry.acr.admin_username
+  value     = azurerm_container_registry.acr.admin_username
   sensitive = true
 }
 
 output "acr_password" {
-  value = azurerm_container_registry.acr.admin_password
+  value     = azurerm_container_registry.acr.admin_password
   sensitive = true
 }
 
