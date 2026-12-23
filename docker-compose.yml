@@ -8,11 +8,18 @@ services:
     volumes:
       - /:/host:ro,rslave
     restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9100/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   mlflow:
     image: python:3.13-slim
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     working_dir: /app
     volumes:
       - mlflow_data:/app
@@ -20,15 +27,24 @@ services:
       - AZURE_STORAGE_CONNECTION_STRING=${AZURE_STORAGE_CONNECTION_STRING}
       - STORAGE_ACCOUNT_NAME=${STORAGE_ACCOUNT_NAME}
     command: >
-      bash -c "pip install mlflow azure-storage-blob && 
-      mlflow server 
-      --backend-store-uri sqlite:///mlflow.db 
-      --default-artifact-root wasbs://mlflow-artifacts@${STORAGE_ACCOUNT_NAME}.blob.core.windows.net/ 
-      --host 0.0.0.0 
-      --port 5000 
-      --workers 1 
-      --serve-artifacts 
+      bash -c "pip install mlflow==3.18.0 azure-storage-blob==12.31.1 &&
+      mlflow server
+      --backend-store-uri sqlite:///mlflow.db
+      --default-artifact-root wasbs://mlflow-artifacts@${STORAGE_ACCOUNT_NAME}.blob.core.windows.net/
+      --host 0.0.0.0
+      --port 5000
+      --workers 1
+      --serve-artifacts
       --allowed-hosts mlflow,mlflow:5000,localhost,localhost:5000"
+    restart: unless-stopped
+    mem_limit: 3g
+    cpus: 1.5
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
 
   seed:
     image: ${ACR_LOGIN_SERVER}/olist-api:latest
@@ -36,50 +52,82 @@ services:
       - MLFLOW_TRACKING_URI=http://mlflow:5000
       - AZURE_STORAGE_CONNECTION_STRING=${AZURE_STORAGE_CONNECTION_STRING}
     depends_on:
-      - mlflow
+      mlflow:
+        condition: service_healthy
     command: python src/seed_model.py
+    restart: "no"
+    mem_limit: 1g
 
   api:
     image: ${ACR_LOGIN_SERVER}/olist-api:monitoring-v1
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     environment:
-    - MLFLOW_TRACKING_URI=http://mlflow:5000
-    - AZURE_STORAGE_CONNECTION_STRING=${AZURE_STORAGE_CONNECTION_STRING}
-    - PREDICTION_EVENTS_PATH=/app/monitoring/prediction_events.jsonl
-
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      - AZURE_STORAGE_CONNECTION_STRING=${AZURE_STORAGE_CONNECTION_STRING}
+      - PREDICTION_EVENTS_PATH=/app/monitoring/prediction_events.jsonl
     volumes:
       - monitoring_data:/app/monitoring
     depends_on:
       seed:
         condition: service_completed_successfully
       mlflow:
-        condition: service_started
-
+        condition: service_healthy
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
 
   prometheus:
     image: prom/prometheus:latest
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=1GB
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 0.75
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9090/-/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   grafana:
     image: grafana/grafana:latest
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       - GF_SECURITY_ADMIN_PASSWORD=admin
     volumes:
       - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 0.75
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   drift-exporter:
     image: ${ACR_LOGIN_SERVER}/olist-api:monitoring-v4
     command: python -m src.drift_exporter
-    
     environment:
       - REFERENCE_DATA_PATH=/app/models/reference.parquet
       - PREDICTION_EVENTS_PATH=/app/monitoring/prediction_events.jsonl
@@ -93,6 +141,14 @@ services:
     restart: unless-stopped
     depends_on:
       - api
+    mem_limit: 768m
+    cpus: 1.0
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/metrics', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
 
   alertmanager:
     image: prom/alertmanager:v0.28.1
@@ -103,6 +159,13 @@ services:
     ports:
       - "127.0.0.1:9093:9093"
     restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:9093/-/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
   alert-webhook:
     image: python:3.13-alpine
@@ -110,6 +173,13 @@ services:
     volumes:
       - ./alerting/receiver.py:/app/receiver.py:ro
     restart: unless-stopped
+    mem_limit: 128m
+    cpus: 0.25
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8080), timeout=5).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   mlflow_data:

@@ -1,0 +1,19 @@
+[Unit]
+Description=ML Observability Platform
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/azureuser
+ExecStartPre=-/usr/local/bin/mlops-refresh-secrets
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f cd-images.yml up -d --no-deps --pull never --wait --wait-timeout 300 mlflow
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f cd-images.yml up -d --no-deps --pull never --wait --wait-timeout 180 api drift-exporter prometheus grafana node-exporter alertmanager alert-webhook
+ExecStop=/usr/bin/docker compose -f docker-compose.yml -f cd-images.yml stop
+TimeoutStartSec=600
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=ML Observability Platform Backup
+Wants=network-online.target
+Requires=docker.service
+After=network-online.target docker.service mlops-stack.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/local/bin/mlops-backup
+TimeoutStartSec=300

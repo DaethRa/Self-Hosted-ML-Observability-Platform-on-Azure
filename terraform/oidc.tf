@@ -11,7 +11,7 @@ resource "azurerm_federated_identity_credential" "github_main" {
 
   audience = ["api://AzureADTokenExchange"]
   issuer   = "https://token.actions.githubusercontent.com"
-  subject = "repo:DaethRa@162919968/Self-Hosted-ML-Observability-Platform-on-Azure@1417314393:ref:refs/heads/main"
+  subject  = "repo:DaethRa@162919968/Self-Hosted-ML-Observability-Platform-on-Azure@1417314393:ref:refs/heads/main"
 }
 
 resource "azurerm_role_assignment" "github_acr_push" {
